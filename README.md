@@ -1,37 +1,41 @@
-# High-Dimensional Edgeworth Expansion and Bootstrap Coverage for Componentwise Self-Normalized Sums
+# High-dimensional Edgeworth expansion and bootstrap coverage for componentwise self-normalized sums
 
-[Paper (placeholder)](https://example.org/replace-with-paper-url) · [Source repository](https://github.com/masterplayer91/Self-Normalisation-Edgeworth-expansion-and-Bootstrap) · [Source inventory](docs/sources.tsv)
+[Paper-to-Lean guide](#paper-to-lean-guide) · [Declaration index](docs/declarations.tsv) · [Verification record](docs/verification.md) · [Apache 2.0 licence](LICENSE)
 
-This Lean 4 project accompanies the manuscript dated 17 December 2026. It studies approximation over hyper-rectangles, empirical bootstrap coverage, and wild bootstrap coverage for componentwise self-normalized sums.
+This Lean 4 project accompanies the manuscript of 17 December 2026. It covers population expansions over hyper-rectangles, empirical bootstrap coverage and wild bootstrap coverage. The [guide](#paper-to-lean-guide) maps the results in Sections 2–4 and selected proof steps in Section 8 to their Lean declarations.
 
-The main wild bootstrap bounds use $D=1+\log n+\log p$. Theorems 4.2 and 4.3 give $O(D^3/n)$ for two different procedures. Theorem 4.4 uses two multiplier laws on the same sample and gives $O(D^6/n^2)$, uniformly in the dimension. Proposition 4.7 describes the loss of second-order accuracy for Gaussian multipliers.
+For $D=1+\log n+\log p$, Theorems 4.2 and 4.3 bound the coverage error by $CD^3/n$ for two different procedures. Theorem 4.4 uses two multiplier laws on the same sample. Its constant in the bound $CD^6/n^2$ is uniform in the dimension, the sample size and the row law within the stated class. Proposition 4.7 studies the loss of second-order accuracy for Gaussian multipliers.
 
-**Build status.** On 17 December 2026, Lake built all 4,261 project modules from source with Lean 4.19.0. A second pass with `lake --no-build build` confirmed every target was current. All 11 entry-point audits passed and checked the 188 mapped declaration names against their defining modules. The compiler reported 1,242 warnings in 631 files.
+## Independent verification
 
-The verification run used precompiled external dependencies through a local Lake package override because the GitHub TLS check prevented a fresh mathlib download. Two missing mathlib modules were compiled from the pinned source. No precompiled paper modules were supplied. The override is excluded from this repository. The network setup below still needs an independent test on a machine with GitHub access.
+On 17 December 2026, **GitHub Actions passed a fresh build of all 4,261 project modules** with Lean 4.19.0 and mathlib v4.19.0. The runner fetched the external mathlib cache, used no local Lake overrides and started with no compiled project modules. All nine dependencies matched the lockfile. The repeat build with compilation disabled passed, as did all 11 proof audits and 188 declaration checks.
 
-## GitHub Actions verification
-
-[Lean fresh clone](.github/workflows/lean-fresh-clone.yml) runs on pushes to `lean-reproducibility` and `main`. It clones the triggering commit into an empty directory, fetches the locked dependencies and checks all nine revisions. It builds the two largest modules sequentially to limit memory use, runs the full default build, checks it again with rebuilding disabled, and audits all 11 proof entry points. It uses no previous project build or local Lake overrides.
-
-Check [Actions](https://github.com/masterplayer91/Self-Normalisation-Edgeworth-expansion-and-Bootstrap/actions) for a successful **Lean fresh clone** run on the exact commit you intend to cite. Its evidence archive records the commit, dependency revisions, source and object hashes, audit output, warnings and build logs. A failed run can also have an archive. Always check the conclusion and commit as well as the files.
+The [verification record](docs/verification.md) identifies the tested inputs by their hashes and records the compiler warnings and axiom checks. The [workflow](.github/workflows/lean-fresh-clone.yml) runs on pushes to `lean-reproducibility` and `main`. For a specific revision, check its conclusion under [Actions](https://github.com/masterplayer91/Self-Normalisation-Edgeworth-expansion-and-Bootstrap/actions) before citing it. The workflow preserves logs even when a run fails.
 
 ## Reproduce the build
 
-Install Git and [elan](https://github.com/leanprover/elan). Elan reads [lean-toolchain](lean-toolchain) and selects Lean 4.19.0. The [Lake configuration](lakefile.toml) requests mathlib v4.19.0 and [lake-manifest.json](lake-manifest.json) pins all nine external packages. The mathlib commit is `c44e0c8ee63ca166450922a373c7409c5d26b00b`. Keep the manifest when reproducing this version.
-
-After the source release is on GitHub, run the following commands. If you have unpacked the source archive, start in the directory containing `lakefile.toml` and skip the first two lines.
+Install Git, Python 3.11 or later and [elan](https://github.com/leanprover/elan). The [toolchain](lean-toolchain) selects Lean 4.19.0. Keep the [manifest](lake-manifest.json) so that Lake uses the tested dependency revisions. Run these commands in Bash. If you have a source archive, start in the directory containing `lakefile.toml` and omit the first two lines.
 
 ```bash
 git clone https://github.com/masterplayer91/Self-Normalisation-Edgeworth-expansion-and-Bootstrap.git
 cd Self-Normalisation-Edgeworth-expansion-and-Bootstrap
+unset LEAN_PATH LEAN_SRC_PATH
+python3 scripts/audit.py
+elan toolchain install "$(cat lean-toolchain)"
 lean --version
-lake exe cache get && lake build
+lake exe cache get
+export LEAN_NUM_THREADS=4
+lake build +Self_Normalized_Bootstrap
+lake build +OrdinaryWildThreeHalves
+lake build
+lake --no-build build
+export LEAN_NUM_THREADS=1
+bash scripts/check.sh
 ```
 
-Use a fresh checkout and an unset `LEAN_PATH`. The initial build needs network access and can take considerable time and memory. If memory is tight, set `export LEAN_NUM_THREADS=1` in the shell before starting Lake. To save the complete build output in Bash, use `set -o pipefail` followed by `lake build 2>&1 | tee build.log`.
+The two largest modules build separately to limit peak memory. The default target, `Bootstrap`, builds the rest of the modules in [Proofs](Proofs). If memory is limited, use one Lean worker throughout. The first build requires network access and can take several hours.
 
-The project requests one Lean worker per file and synchronous elaboration to limit memory use in the two largest source files. The default target, `Bootstrap`, builds the modules under [Proofs](Proofs). These proofs were developed as separate projects. Some branches declare the same names in different modules. Compile them as independent targets, and import only the branch you need in a given Lean file. For instance, [Wild42Support.lean](Proofs/Wild42Support.lean) is the three-import support module used by Theorem 4.2. [OrdinaryWildThreeHalves.lean](Proofs/OrdinaryWildThreeHalves.lean) is the independent proof of Theorem 4.1. To inspect Theorem 4.4 after a build, use `lake env lean Proofs/Verified44.lean`. Its source includes the following commands.
+Some proof families reuse declaration names. Inspect them in separate Lean files. For example, run `lake env lean Proofs/Verified44.lean` after the build to inspect the growing-dimensional two-run theorem and its two low-frequency estimates.
 
 ```lean
 import HD44.XFinal
@@ -40,21 +44,25 @@ import HD44.XFinal
 #print axioms HD44.two_run_coverage
 ```
 
-## Check the proofs
+## What the checks establish
 
-Run `python3 scripts/audit.py` with Python 3.11 or later to check the local import graph, the source hashes and selected proof placeholders. The script skips comments and string literals. It also flags explicit axioms and certain compiler escape mechanisms. This is a source scan. Only Lean can check the elaborated proofs.
+The source audit checks the import graph, file hashes, declaration links and common proof placeholders. The [compiled proof audit](scripts/Audit.lean) loads each [entry point](scripts/roots.txt) separately. It rejects safe project axioms and any theorem dependency outside `propext`, `Classical.choice` and `Quot.sound`. It counts unsafe implementation entries generated by Lean separately. Theorem counts include generated declarations and overlap across entry points.
 
-After `lake build` succeeds, run `bash scripts/check.sh`. It repeats the source check and uses [Audit.lean](scripts/Audit.lean) to inspect the compiled theorem declarations reachable from each [entry point](scripts/roots.txt) in a separate process. It checks the listed declarations against the modules loaded by each entry point. It rejects safe project axioms and theorem dependencies outside `propext`, `Classical.choice` and `Quot.sound`. Lean also records unsafe implementation entries for compiled code. The script counts them separately. Counts can overlap across entry points and include automatically generated declarations. An axiom check leaves all hypotheses of a theorem in force.
+The formal claims concern the stated Lean types, including their hypotheses. An edit to the exposition or a different proof of the same statement can leave the Lean declaration unchanged. When revising the paper, compare the definitions, assumptions, quantifier order, algorithms and conclusions with the linked declarations. Update the guide if labels or proof steps move. A new argument in the paper has its own verification status.
 
-When changing sources, update the entry points and Lake globs as needed. Run `python3 scripts/audit.py --write` to regenerate [the module inventory](docs/sources.tsv) and [the import review](docs/import-review.tsv), then review the diff and rerun the build and the checks. The import review lists direct imports also available through another dependency. Confirm any removal by rebuilding the affected modules.
+When changing Lean sources, update the entry points and Lake globs as needed. Run `python3 scripts/audit.py --write` to refresh the [source inventory](docs/sources.tsv) and [import review](docs/import-review.tsv), review the diff and rerun the build and checks.
+
+## Licence
+
+The Lean sources, scripts and repository documentation are available under the [Apache License, Version 2.0](LICENSE). The licence does not cover the separate manuscript or third-party dependencies.
 
 ## Paper-to-Lean guide
 
-The tables follow the paper's numbering. Some formal names retain earlier numbers. Each link opens the source declaration at its line in this release. The [declaration index](docs/declarations.tsv) lists the complete name, import path, file and line together. Paths are relative to the repository root.
+The tables follow the 17 December 2026 manuscript. Use the statement titles and Lean names to locate results if later drafts change the numbering or pagination. Some formal names retain earlier numbers. Each link opens the source declaration at its line in this release. The [declaration index](docs/declarations.tsv) lists the complete name, import path, file and line together. Paths are relative to the repository root.
 
 - **Result** identifies the formal conclusion or family of conclusions corresponding to a result in Sections 2–4, following the paper's Section 9. Read the type for its exact hypotheses and quantifiers.
 - **Step** identifies the formal ingredients for a proof in Section 8. The paper sometimes combines several estimates in one lemma.
-- **Related** identifies a nearby result with a difference in scope. The full printed statement has no confirmed standalone counterpart in this mapping.
+- **Related** identifies a nearby result with a difference in scope. The mapping does not establish the entire printed statement.
 
 ### Definitions and algorithms
 
