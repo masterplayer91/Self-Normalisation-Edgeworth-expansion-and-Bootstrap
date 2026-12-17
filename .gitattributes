@@ -1,0 +1,11 @@
+# Keep source hashes and shell scripts stable across platforms.
+*.lean text eol=lf
+*.tsv text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+lean-toolchain text eol=lf
+scripts/roots.txt text eol=lf
+*.yml text eol=lf

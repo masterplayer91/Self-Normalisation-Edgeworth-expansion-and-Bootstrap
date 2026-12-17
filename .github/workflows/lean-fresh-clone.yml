@@ -1,0 +1,107 @@
+name: Lean fresh clone
+'on':
+  push:
+    branches: [lean-reproducibility, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Clone the triggering commit into an empty directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          cat > "$RUNNER_TEMP/askpass" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            Username*) echo x-access-token ;;
+            Password*) printf '%s\n' "$GH_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod 700 "$RUNNER_TEMP/askpass"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$RUNNER_TEMP/askpass" \
+            git -c credential.helper= clone --no-checkout --no-tags \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" source
+          git -C source checkout --detach "$GITHUB_SHA"
+          test "$(git -C source rev-parse HEAD)" = "$GITHUB_SHA"
+          git -C source log -1 --format='%H %T' | tee evidence/commit.txt
+          test -z "$(git -C source status --porcelain --ignored)"
+          test ! -e source/.lake
+          test -z "$(git -C source ls-files '*.olean' '*.ilean' '*.trace' '.lake/*')"
+          cd source
+          python3 scripts/audit.py | tee ../evidence/source-audit.log
+          sha256sum lean-toolchain lakefile.toml lake-manifest.json docs/sources.tsv \
+            | tee ../evidence/inputs.sha256
+
+      - name: Install the pinned Lean toolchain with elan
+        run: |
+          set -euo pipefail
+          export ELAN_HOME="$RUNNER_TEMP/elan"
+          export PATH="$ELAN_HOME/bin:$PATH"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/elan.tar.gz" \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          mkdir "$RUNNER_TEMP/install"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP/install"
+          "$RUNNER_TEMP/install/elan-init" -y --no-modify-path --default-toolchain none
+          cd source
+          elan toolchain install "$(cat lean-toolchain)"
+          { elan --version; lean --version; lake --version; python3 --version; } \
+            | tee ../evidence/versions.txt
+          echo "$ELAN_HOME/bin" >> "$GITHUB_PATH"
+          echo "ELAN_HOME=$ELAN_HOME" >> "$GITHUB_ENV"
+          echo "MATHLIB_CACHE_DIR=$RUNNER_TEMP/mathlib-cache" >> "$GITHUB_ENV"
+
+      - name: Fetch locked dependencies and the upstream mathlib cache
+        working-directory: source
+        run: |
+          set -euo pipefail
+          unset LEAN_PATH LEAN_SRC_PATH
+          test ! -e .lake
+          mkdir "$MATHLIB_CACHE_DIR"
+          lake exe cache get 2>&1 | tee ../evidence/cache.log
+          python3 scripts/ci.py dependencies | tee ../evidence/revisions.tsv
+          find "$MATHLIB_CACHE_DIR" -type f -name '*.ltar' -delete
+          df -h .
+
+      - name: Compile every project module and validate the default target
+        working-directory: source
+        run: |
+          set -euo pipefail
+          unset LEAN_PATH LEAN_SRC_PATH
+          export LEAN_NUM_THREADS=4
+          # Bound peak memory by compiling the two large independent files in sequence.
+          lake build +Self_Normalized_Bootstrap 2>&1 | tee ../evidence/first.log
+          lake build +OrdinaryWildThreeHalves 2>&1 | tee ../evidence/second.log
+          lake build 2>&1 | tee ../evidence/build.log
+          lake --no-build build 2>&1 | tee ../evidence/up-to-date.log
+
+      - name: Audit compiled proofs and record evidence
+        working-directory: source
+        run: |
+          set -euo pipefail
+          unset LEAN_PATH LEAN_SRC_PATH
+          export LEAN_NUM_THREADS=1
+          bash scripts/check.sh 2>&1 | tee ../evidence/audit.log
+          sha256sum --check ../evidence/inputs.sha256
+          python3 scripts/ci.py report ../evidence
+          cat ../evidence/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve build logs even on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: lean-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
